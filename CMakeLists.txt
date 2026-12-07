@@ -78,6 +78,7 @@ if(JIARRAY_BUILD_TESTS)
     _ji_add_gtest(jivector_test            ./test/jivector_test.cpp)
     _ji_add_gtest(jiarray_coverage_test    ./test/jiarray_coverage_test.cpp)
     _ji_add_gtest(move_lifecycle_test      ./test/move_lifecycle_test.cpp)
+    _ji_add_gtest(element_lifetime_test    ./test/element_lifetime_test.cpp)
     _ji_add_gtest(ffor_test                ./test/ffor_test.cpp)
 
     # FastArray-indexed access under both index bases and both storage orders

@@ -27,6 +27,7 @@
 #include "pch.h"
 #include <algorithm>
 #include <cassert>
+#include <new>
 #include <type_traits>
 #include <vector>
 
@@ -229,6 +230,88 @@ private:
     // ========================================================================
     // Private helper methods
     // ========================================================================
+
+    /**
+     * @brief Allocate and value-initialise n elements.
+     * @note A type with a non-trivial destructor is built in raw storage and
+     *       released by freeElements, never by delete[]: under the MSVC ABI a
+     *       delete[] of a class with a virtual destructor dispatches through
+     *       its deleting destructor, and LLVM 22 sends it to the scalar one,
+     *       which frees the first element instead of the allocation (the array
+     *       cookie sits before it) and corrupts the heap. The storage still
+     *       comes from the class's own operator new[] when it declares one.
+     */
+    static T* allocateElements(int n) {
+        if constexpr (std::is_trivially_destructible_v<T>) {
+            return new T[n]{};
+        } else {
+            void* raw  = allocateStorage(n);
+            T*    data = static_cast<T*>(raw);
+            int   i    = 0;
+            try {
+                for (; i < n; ++i) {
+                    ::new (static_cast<void*>(data + i)) T{};
+                }
+            } catch (...) {
+                destroyElements(data, i);
+                releaseStorage(raw, n);
+                throw;
+            }
+            return data;
+        }
+    }
+
+    template <class U, class = void>
+    struct HasClassArrayNew : std::false_type {};
+    template <class U>
+    struct HasClassArrayNew<U, std::void_t<decltype(U::operator new[](std::size_t{}))>> : std::true_type {};
+
+    template <class U, class = void>
+    struct HasUnsizedClassArrayDelete : std::false_type {};
+    template <class U>
+    struct HasUnsizedClassArrayDelete<U, std::void_t<decltype(U::operator delete[](static_cast<void*>(nullptr)))>>
+        : std::true_type {};
+
+    /// Raw storage for n elements, from the class's own operator new[] when it has one
+    /// (e.g. a base that places its objects in CUDA managed memory), as new T[] would.
+    static void* allocateStorage(int n) {
+        const std::size_t bytes = sizeof(T) * static_cast<std::size_t>(n);
+        if constexpr (HasClassArrayNew<T>::value) {
+            return T::operator new[](bytes);
+        } else {
+            return ::operator new(bytes, std::align_val_t(alignof(T)));
+        }
+    }
+
+    /// Return what allocateStorage gave for n elements to the matching deallocation function.
+    static void releaseStorage(void* raw, int n) {
+        if constexpr (HasClassArrayNew<T>::value) {
+            if constexpr (HasUnsizedClassArrayDelete<T>::value) {
+                T::operator delete[](raw);
+            } else {
+                T::operator delete[](raw, sizeof(T) * static_cast<std::size_t>(n));
+            }
+        } else {
+            ::operator delete(raw, std::align_val_t(alignof(T)));
+        }
+    }
+
+    /// Destroy the first n elements by their static type: no virtual dispatch.
+    static void destroyElements(T* data, int n) {
+        for (int i = n; i > 0; --i) {
+            data[i - 1].T::~T();
+        }
+    }
+
+    /// Release what allocateElements returned for n elements.
+    static void freeElements(T* data, int n) {
+        if constexpr (std::is_trivially_destructible_v<T>) {
+            delete[] data;
+        } else {
+            destroyElements(data, n);
+            releaseStorage(static_cast<void*>(data), n);
+        }
+    }
 
     /**
      * @brief Calculate linear index from multidimensional indices
@@ -539,7 +622,7 @@ JIARRAY_UNROLL
             sumOfOffset += static_cast<std::ptrdiff_t>(offset[i]) * rankSize[i];
         }
 
-        mm        = new T[nn]{};
+        mm        = allocateElements(nn);
         allocated = JIARRAY_ALLOCATED_ALL;
         std::copy(dimensions, dimensions + RANK, sizes);
     }
@@ -618,7 +701,7 @@ JIARRAY_UNROLL
         if (size == 0)
             return;
 
-        mm = new T[size]{};
+        mm = allocateElements(size);
         initByRankSize(size, rankSizes, offsets, mm);
         allocated = JIARRAY_ALLOCATED_ALL;
     }
@@ -637,7 +720,7 @@ JIARRAY_UNROLL
     void destroy() {
         if (allocated != JIARRAY_ALLOCATED_NONE) {
             if ((allocated & JIARRAY_ALLOCATED_MEMORY) != 0 && mm != nullptr) {
-                delete[] mm;
+                freeElements(mm, nn);
             }
         }
         mm          = nullptr;
@@ -1839,7 +1922,7 @@ public:
         }
 
         if constexpr (Archive::is_loading::value) {
-            mm = new T[nn]{};
+            mm = allocateElements(nn);
         }
 
         if constexpr (std::is_arithmetic_v<T>) {
