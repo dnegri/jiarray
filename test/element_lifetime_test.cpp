@@ -48,6 +48,24 @@ struct ThrowsOnBuild {
     ~ThrowsOnBuild() { --num_alive; }
 };
 
+int num_class_new    = 0;
+int num_class_delete = 0;
+
+// A base that places its objects elsewhere, as one using CUDA managed memory does.
+struct ClassAllocated {
+    double value = 1.0;
+    ClassAllocated() { ++num_alive; }
+    virtual ~ClassAllocated() { --num_alive; }
+    static void* operator new[](std::size_t bytes) {
+        ++num_class_new;
+        return ::operator new(bytes);
+    }
+    static void operator delete[](void* raw) {
+        ++num_class_delete;
+        ::operator delete(raw);
+    }
+};
+
 } // namespace
 
 TEST(ElementLifetime, PolymorphicElementsAreBuiltAndDestroyedOnce) {
@@ -110,5 +128,19 @@ TEST(ElementLifetime, AThrowingConstructorLeavesNothingAlive) {
     throw_on_call = 3;
     JIArray<ThrowsOnBuild, 1> a;
     EXPECT_THROW(a.init(5), std::runtime_error);
+    EXPECT_EQ(num_alive, 0);
+}
+
+TEST(ElementLifetime, AClassOwnArrayAllocatorIsStillUsed) {
+    num_alive        = 0;
+    num_class_new    = 0;
+    num_class_delete = 0;
+    {
+        JIArray<ClassAllocated, 1> a;
+        a.init(6);
+        EXPECT_EQ(num_class_new, 1);
+        EXPECT_EQ(num_alive, 6);
+    }
+    EXPECT_EQ(num_class_delete, 1);
     EXPECT_EQ(num_alive, 0);
 }

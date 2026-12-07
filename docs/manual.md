@@ -288,6 +288,13 @@ is the main source of dangling reads, so the rules are explicit:
 | `b.shareWith(a)` | explicit **view** of `a` | no — view |
 | `zdouble2 w(buf, r, c)` | wraps external `buf` | no — view |
 
+**Element lifetime.** An owner value-initialises every element (`T{}`) and destroys
+each one when it frees its buffer. Elements with a non-trivial destructor are built in raw
+storage and destroyed by their static type, never through `delete[]` (LLVM 22 under the
+MSVC ABI turns a `delete[]` of a class with a virtual destructor into a free of the first
+element); the storage still comes from the class's own `operator new[]` when it declares
+one. Trivially destructible elements use `new T[]{}`/`delete[]`.
+
 **A view must not outlive the owner of its memory.** Using a view after the owner is
 destroyed (or reallocated via `init`/`setSize`) is a use-after-free.
 

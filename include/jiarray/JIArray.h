@@ -238,13 +238,14 @@ private:
      *       delete[] of a class with a virtual destructor dispatches through
      *       its deleting destructor, and LLVM 22 sends it to the scalar one,
      *       which frees the first element instead of the allocation (the array
-     *       cookie sits before it) and corrupts the heap.
+     *       cookie sits before it) and corrupts the heap. The storage still
+     *       comes from the class's own operator new[] when it declares one.
      */
     static T* allocateElements(int n) {
         if constexpr (std::is_trivially_destructible_v<T>) {
             return new T[n]{};
         } else {
-            void* raw  = ::operator new(sizeof(T) * static_cast<std::size_t>(n), std::align_val_t(alignof(T)));
+            void* raw  = allocateStorage(n);
             T*    data = static_cast<T*>(raw);
             int   i    = 0;
             try {
@@ -253,10 +254,45 @@ private:
                 }
             } catch (...) {
                 destroyElements(data, i);
-                ::operator delete(raw, std::align_val_t(alignof(T)));
+                releaseStorage(raw, n);
                 throw;
             }
             return data;
+        }
+    }
+
+    template <class U, class = void>
+    struct HasClassArrayNew : std::false_type {};
+    template <class U>
+    struct HasClassArrayNew<U, std::void_t<decltype(U::operator new[](std::size_t{}))>> : std::true_type {};
+
+    template <class U, class = void>
+    struct HasUnsizedClassArrayDelete : std::false_type {};
+    template <class U>
+    struct HasUnsizedClassArrayDelete<U, std::void_t<decltype(U::operator delete[](static_cast<void*>(nullptr)))>>
+        : std::true_type {};
+
+    /// Raw storage for n elements, from the class's own operator new[] when it has one
+    /// (e.g. a base that places its objects in CUDA managed memory), as new T[] would.
+    static void* allocateStorage(int n) {
+        const std::size_t bytes = sizeof(T) * static_cast<std::size_t>(n);
+        if constexpr (HasClassArrayNew<T>::value) {
+            return T::operator new[](bytes);
+        } else {
+            return ::operator new(bytes, std::align_val_t(alignof(T)));
+        }
+    }
+
+    /// Return what allocateStorage gave for n elements to the matching deallocation function.
+    static void releaseStorage(void* raw, int n) {
+        if constexpr (HasClassArrayNew<T>::value) {
+            if constexpr (HasUnsizedClassArrayDelete<T>::value) {
+                T::operator delete[](raw);
+            } else {
+                T::operator delete[](raw, sizeof(T) * static_cast<std::size_t>(n));
+            }
+        } else {
+            ::operator delete(raw, std::align_val_t(alignof(T)));
         }
     }
 
@@ -273,7 +309,7 @@ private:
             delete[] data;
         } else {
             destroyElements(data, n);
-            ::operator delete(static_cast<void*>(data), std::align_val_t(alignof(T)));
+            releaseStorage(static_cast<void*>(data), n);
         }
     }
 
