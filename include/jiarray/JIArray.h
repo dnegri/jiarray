@@ -27,6 +27,7 @@
 #include "pch.h"
 #include <algorithm>
 #include <cassert>
+#include <new>
 #include <type_traits>
 #include <vector>
 
@@ -229,6 +230,52 @@ private:
     // ========================================================================
     // Private helper methods
     // ========================================================================
+
+    /**
+     * @brief Allocate and value-initialise n elements.
+     * @note A type with a non-trivial destructor is built in raw storage and
+     *       released by freeElements, never by delete[]: under the MSVC ABI a
+     *       delete[] of a class with a virtual destructor dispatches through
+     *       its deleting destructor, and LLVM 22 sends it to the scalar one,
+     *       which frees the first element instead of the allocation (the array
+     *       cookie sits before it) and corrupts the heap.
+     */
+    static T* allocateElements(int n) {
+        if constexpr (std::is_trivially_destructible_v<T>) {
+            return new T[n]{};
+        } else {
+            void* raw  = ::operator new(sizeof(T) * static_cast<std::size_t>(n), std::align_val_t(alignof(T)));
+            T*    data = static_cast<T*>(raw);
+            int   i    = 0;
+            try {
+                for (; i < n; ++i) {
+                    ::new (static_cast<void*>(data + i)) T{};
+                }
+            } catch (...) {
+                destroyElements(data, i);
+                ::operator delete(raw, std::align_val_t(alignof(T)));
+                throw;
+            }
+            return data;
+        }
+    }
+
+    /// Destroy the first n elements by their static type: no virtual dispatch.
+    static void destroyElements(T* data, int n) {
+        for (int i = n; i > 0; --i) {
+            data[i - 1].T::~T();
+        }
+    }
+
+    /// Release what allocateElements returned for n elements.
+    static void freeElements(T* data, int n) {
+        if constexpr (std::is_trivially_destructible_v<T>) {
+            delete[] data;
+        } else {
+            destroyElements(data, n);
+            ::operator delete(static_cast<void*>(data), std::align_val_t(alignof(T)));
+        }
+    }
 
     /**
      * @brief Calculate linear index from multidimensional indices
@@ -539,7 +586,7 @@ JIARRAY_UNROLL
             sumOfOffset += static_cast<std::ptrdiff_t>(offset[i]) * rankSize[i];
         }
 
-        mm        = new T[nn]{};
+        mm        = allocateElements(nn);
         allocated = JIARRAY_ALLOCATED_ALL;
         std::copy(dimensions, dimensions + RANK, sizes);
     }
@@ -618,7 +665,7 @@ JIARRAY_UNROLL
         if (size == 0)
             return;
 
-        mm = new T[size]{};
+        mm = allocateElements(size);
         initByRankSize(size, rankSizes, offsets, mm);
         allocated = JIARRAY_ALLOCATED_ALL;
     }
@@ -637,7 +684,7 @@ JIARRAY_UNROLL
     void destroy() {
         if (allocated != JIARRAY_ALLOCATED_NONE) {
             if ((allocated & JIARRAY_ALLOCATED_MEMORY) != 0 && mm != nullptr) {
-                delete[] mm;
+                freeElements(mm, nn);
             }
         }
         mm          = nullptr;
@@ -1839,7 +1886,7 @@ public:
         }
 
         if constexpr (Archive::is_loading::value) {
-            mm = new T[nn]{};
+            mm = allocateElements(nn);
         }
 
         if constexpr (std::is_arithmetic_v<T>) {
