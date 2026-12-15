@@ -1690,6 +1690,11 @@ JIARRAY_UNROLL
         using pointer           = T*;
         using reference         = T&;
 
+        /// Singular iterator: forward iterators must be default-constructible (libc++'s
+        /// std::stable_sort default-constructs them), and value-initialized ones compare equal.
+        JIARRAY_HD constexpr Iterator() noexcept : m_ptr(nullptr) {
+        }
+
         JIARRAY_HD constexpr explicit Iterator(pointer ptr) noexcept : m_ptr(ptr) {
         }
 
@@ -1784,11 +1789,16 @@ JIARRAY_UNROLL
         using pointer           = const T*;
         using reference         = const T&;
 
+        /// Singular iterator, as Iterator().
+        JIARRAY_HD constexpr ConstIterator() noexcept : m_ptr(nullptr) {
+        }
+
         JIARRAY_HD constexpr explicit ConstIterator(pointer ptr) noexcept : m_ptr(ptr) {
         }
 
-        // Allow implicit conversion from Iterator to ConstIterator
-        JIARRAY_HD constexpr ConstIterator(const Iterator& it) noexcept : m_ptr(&(*it)) {
+        // Allow implicit conversion from Iterator to ConstIterator; operator-> rather than &*it,
+        // which would dereference the null pointer of a singular iterator.
+        JIARRAY_HD constexpr ConstIterator(const Iterator& it) noexcept : m_ptr(it.operator->()) {
         }
 
         // Arithmetic operators

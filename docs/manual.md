@@ -612,6 +612,8 @@ arr.setSize(3);   // reallocates, data lost
 ### Iterators
 
 JIArray provides `Iterator` (mutable) and `ConstIterator` (read-only), both random-access.
+Both are default-constructible (a value-initialized iterator is singular and compares equal to
+another), so algorithms that need that, such as libc++'s `std::stable_sort`, accept them.
 
 ```cpp
 zint1 arr{10, 20, 30, 40};
