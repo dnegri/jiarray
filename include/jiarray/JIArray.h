@@ -216,6 +216,10 @@ private:
     /// Storage order flag: true for row-major, false for column-major
     constexpr static bool is_row_major = (JIARRAY_COLUMN_MAJOR == 0);
 
+    /// Dimension (0-based) whose stride is 1: the first in column-major, the last in row-major. Every array keeps
+    /// it so (init, slice, reshape, expression results), and initByRankSize requires it.
+    constexpr static int kUnitStrideRank = is_row_major ? RANK - 1 : 0;
+
     // Member variables
     // sumOfOffset is 64-bit and sits next to the pointer, so the object does not grow.
     int            nn          = 0;                      ///< Total number of elements
@@ -338,17 +342,21 @@ JIARRAY_UNROLL
 #else
         std::ptrdiff_t pos = -sumOfOffset;
 
-        // Manual unrolling for small ranks
+        // The unit stride is a constant, not a load: with a runtime stride GCC cannot see that the fastest index
+        // walks contiguous memory, so it keeps a multiply in every indirect access and, with the vectorizer on,
+        // versions short loops on stride == 1 (CG2DMG::minv of SPHINCS ran 1.9x slower under plain -O3).
         if constexpr (RANK <= 4) {
 JIARRAY_UNROLL
             for (int i = 0; i < RANK; i++) {
                 JIARRAY_CHECK_BOUND(idx[i], offset[i], offset[i] + sizes[i] - 1);
-                pos += static_cast<std::ptrdiff_t>(rankSize[i]) * idx[i];
+                pos += (i == kUnitStrideRank) ? static_cast<std::ptrdiff_t>(idx[i])
+                                              : static_cast<std::ptrdiff_t>(rankSize[i]) * idx[i];
             }
         } else {
             for (int i = 0; i < RANK; i++) {
                 JIARRAY_CHECK_BOUND(idx[i], offset[i], offset[i] + sizes[i] - 1);
-                pos += static_cast<std::ptrdiff_t>(rankSize[i]) * idx[i];
+                pos += (i == kUnitStrideRank) ? static_cast<std::ptrdiff_t>(idx[i])
+                                              : static_cast<std::ptrdiff_t>(rankSize[i]) * idx[i];
             }
         }
 
@@ -660,9 +668,14 @@ JIARRAY_UNROLL
      * @param offsets Array of index offsets for each dimension
      * @param memory Pointer to memory buffer
      * @note This is an advanced method for creating array views
+     * @note The fastest dimension (the first in column-major, the last in row-major) must have stride 1;
+     *       element access relies on it. JIARRAY_DEBUG checks it for a non-empty array.
      */
     void initByRankSize(int size, const int* rankSizes, const int* offsets, T* memory) {
         JIARRAY_CHECK_NOT_ALLOCATED();
+        if (size > 0) {
+            JIARRAY_CHECK_SIZE(rankSizes[kUnitStrideRank], 1);
+        }
 
         nn          = size;
         sumOfOffset = 0;
