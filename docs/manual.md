@@ -254,6 +254,11 @@ int offsets[] = {1, 1};
 arr.initByRankSize(6, rankSizes, offsets, buf);
 ```
 
+The fastest dimension must have stride 1 (`rankSizes[0]` in column-major, the last
+entry in row-major); element access relies on it. Every other stride is free.
+`JIARRAY_DEBUG` checks this for a non-empty array and throws
+`std::invalid_argument`.
+
 An array holds at most `INT_MAX` elements. Allocating `init` / `init0` (and
 `JICudaArray::init`) throw `std::length_error` past that bound instead of
 overflowing the `int` element count. The offset sum is 64-bit, so a small array whose
@@ -357,6 +362,14 @@ const int* col2 = mat.data(2);   // points to start of column 2
 int* p = mat.getMemory(0);   // same as data()
 int* p3 = mat.getMemory(3);  // 4th element in linear storage
 ```
+
+`a(i, j, ...)` costs the same as a hand-written raw index: the fastest dimension
+(the first in column-major, the last in row-major) always has stride 1, so its
+multiply is left out at compile time and only the other strides are loads. This
+matters in short loops and indirect accesses (`phi(neibr(d, l))`). With a runtime
+unit stride, GCC kept a multiply per access and, with the vectorizer on, versioned
+short loops on `stride == 1`: SPHINCS's `CG2DMG::minv` then ran 1.9x slower than the
+raw-pointer loop under plain `-O3`.
 
 ### Size and Offset Queries
 

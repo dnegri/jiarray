@@ -120,6 +120,17 @@ TEST(JIArrayCoverageTest, InitByRankSizeZeroSize) {
     EXPECT_EQ(arr.size(), 0);
 }
 
+#ifdef JIARRAY_DEBUG
+// Element access takes the fastest dimension's stride as 1, so a view that skips elements is refused.
+TEST(JIArrayCoverageTest, InitByRankSizeRejectsNonUnitFastestStride) {
+    int buffer[6] = {10, 20, 30, 40, 50, 60};
+    zint1 arr;
+    int rank_sizes[] = {2};
+    int offsets[] = {1};
+    EXPECT_THROW(arr.initByRankSize(3, rank_sizes, offsets, buffer), std::invalid_argument);
+}
+#endif
+
 // ============================================================================
 // Assignment from C-style array (operator=(const T*))
 // ============================================================================
