@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <numeric>
+#include <type_traits>
 #include <vector>
 
 using namespace dnegri::jiarray;
@@ -312,6 +313,26 @@ TEST(JIArrayCoverageTest, IteratorSubtract) {
     auto it = arr.end();
     auto it2 = it - 2;
     EXPECT_EQ(*it2, 3);
+}
+
+// A forward iterator must be default-constructible, and value-initialized ones compare equal:
+// libc++'s std::stable_sort default-constructs iterators in its in-place merge.
+TEST(JIArrayCoverageTest, IteratorDefaultConstructible) {
+    static_assert(std::is_default_constructible_v<zint1::Iterator>);
+    static_assert(std::is_default_constructible_v<zint1::ConstIterator>);
+    EXPECT_EQ(zint1::Iterator{}, zint1::Iterator{});
+    EXPECT_EQ(zint1::ConstIterator{}, zint1::ConstIterator{});
+    zint1::ConstIterator from_default = zint1::Iterator{};
+    EXPECT_EQ(from_default, zint1::ConstIterator{});
+}
+
+TEST(JIArrayCoverageTest, StableSortKeepsTieOrder) {
+    const zint1 key{1, 3, 2, 3, 1, 2};
+    zint1 rank(6);
+    std::iota(rank.begin(), rank.end(), 1);
+    std::stable_sort(rank.begin(), rank.end(), [&key](int i, int j) { return key(i) > key(j); });
+    const zint1 expected{2, 4, 3, 6, 1, 5};
+    EXPECT_TRUE(std::equal(rank.begin(), rank.end(), expected.begin()));
 }
 
 // ============================================================================
